@@ -115,6 +115,14 @@ def generate_delta_list(current_path: str, base_path: str) -> str | None:
     return "\n".join(bullets)
 
 
+def read_lines(path: str) -> set[str]:
+    """Read the set of lines in a file. A missing file counts as empty."""
+    if not os.path.isfile(path):
+        return set()
+    with open(path, 'r') as f:
+        return set(f.read().splitlines())
+
+
 def read_test_names_from_log_paths(log_paths_file: str) -> set[str]:
     """Read test names from a file containing log file paths.
 
@@ -125,30 +133,62 @@ def read_test_names_from_log_paths(log_paths_file: str) -> set[str]:
     Otherwise, uses the full path as the test name.
     """
     test_names = set()
-
-    with open(log_paths_file, 'r') as f:
-        for log_path in f:
-            # Try to extract test name using regex, or use entire path.
-            match = LOG_PATH_RE.search(log_path)
-            test_names.add(match.group(1) if match else log_path)
+    for log_path in read_lines(log_paths_file):
+        # Try to extract test name using regex, or use entire path.
+        match = LOG_PATH_RE.search(log_path)
+        test_names.add(match.group(1) if match else log_path)
 
     return test_names
 
 
+def generate_set_changes(base: set[str],
+                         current: set[str]) -> tuple[list[str], list[str]]:
+    """Compare two sets of problems, return sorted (fixed, introduced)."""
+    return sorted(base - current), sorted(current - base)
+
+
+def generate_failure_changes(current_path: str,
+                             base_path: str) -> tuple[list[str], list[str]]:
+    """Compare failed commands between base and current.
+
+    Returns (fixed, introduced). Archived results without a `failures.txt` count
+    as having no failures.
+    """
+    return generate_set_changes(
+        read_lines(os.path.join(base_path, "failures.txt")),
+        read_lines(os.path.join(current_path, "failures.txt")))
+
+
 def generate_segfault_changes(current_path: str,
                               base_path: str) -> tuple[list[str], list[str]]:
-    """Compare segfaults between base and current, return (fixed, introduced)."""
+    """Compare segfaults between base and current, return (fixed, introduced).
+
+    Returns no changes if either run lacks sv-tests results.
+    """
     base_segfaults_file = os.path.join(base_path, "sv-tests/segfaults.txt")
     current_segfaults_file = os.path.join(current_path,
                                           "sv-tests/segfaults.txt")
 
-    base_segfaults = read_test_names_from_log_paths(base_segfaults_file)
-    current_segfaults = read_test_names_from_log_paths(current_segfaults_file)
+    if not (os.path.isfile(base_segfaults_file)
+            and os.path.isfile(current_segfaults_file)):
+        return [], []
 
-    fixed = sorted(base_segfaults - current_segfaults)
-    introduced = sorted(current_segfaults - base_segfaults)
+    return generate_set_changes(
+        read_test_names_from_log_paths(base_segfaults_file),
+        read_test_names_from_log_paths(current_segfaults_file))
 
-    return fixed, introduced
+
+def format_changes(noun: str, fixed: list[str], introduced: list[str]) -> str:
+    """Format lists of fixed and introduced problems as markdown."""
+    output = ""
+    for verb, items in (("Fixed", fixed), ("Introduced", introduced)):
+        if not items:
+            continue
+        count = len(items)
+        output += f"\n{verb} {count} {noun}{'s' if count != 1 else ''}:\n"
+        for item in items:
+            output += f"- {code_span(item)}\n"
+    return output
 
 
 def main() -> None:
@@ -189,36 +229,30 @@ def main() -> None:
         sys.stdout.write(opening + "\n")
         return
 
-    # Collect diagnostics delta and segfault changes.
+    # Collect failed commands, diagnostics delta, and segfault changes.
+    failures = format_changes(
+        "failure", *generate_failure_changes(current_path, base_path))
     delta_list = generate_delta_list(current_path, base_path)
-    fixed, introduced = generate_segfault_changes(current_path, base_path)
-    has_changes = delta_list or fixed or introduced
+    segfaults = format_changes(
+        "segfault", *generate_segfault_changes(current_path, base_path))
 
     # If nothing changed, append a short note and stop.
-    if not has_changes:
+    if not (failures or delta_list or segfaults):
         sys.stdout.write(opening + " no change to test results.\n")
         return
 
     sys.stdout.write(opening + "\n")
-    sys.stdout.write("\n### sv-tests\n")
+
+    if failures:
+        sys.stdout.write(f"\n### Checks\n{failures}")
+
+    if delta_list or segfaults:
+        sys.stdout.write("\n### sv-tests\n")
 
     if delta_list:
-        sys.stdout.write(
-            f"\nChanges in emitted diagnostics:\n{delta_list}\n")
+        sys.stdout.write(f"\nChanges in emitted diagnostics:\n{delta_list}\n")
 
-    if fixed:
-        count = len(fixed)
-        sys.stdout.write(
-            f"\nFixed {count} segfault{'s' if count != 1 else ''}:\n")
-        for test_name in fixed:
-            sys.stdout.write(f"- {code_span(test_name)}\n")
-
-    if introduced:
-        count = len(introduced)
-        sys.stdout.write(
-            f"\nIntroduced {count} segfault{'s' if count != 1 else ''}:\n")
-        for test_name in introduced:
-            sys.stdout.write(f"- {code_span(test_name)}\n")
+    sys.stdout.write(segfaults)
 
 
 if __name__ == '__main__':

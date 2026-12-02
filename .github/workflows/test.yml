@@ -130,19 +130,21 @@ jobs:
 
       # Run individual tests.
       - name: Compile Snitch
-        run: verilog/snitch/compile.sh
+        run: utils/checked.sh verilog/snitch/compile.sh
 
       - name: Compile E203
-        run: verilog/e203/compile.sh
+        run: utils/checked.sh verilog/e203/compile.sh
 
       - name: Run sv-tests
         run: |
           verilog/sv-tests/install-deps.sh
-          verilog/sv-tests/run.sh
+          utils/checked.sh verilog/sv-tests/run.sh
 
       # Display some results.
+      - name: Failed checks
+        run: cat results/failures.txt || echo "No failed checks"
       - name: Results for sv-tests
-        run: cat results/sv-tests/errors.txt
+        run: cat results/sv-tests/errors.txt || echo "No sv-tests results"
 
       # Upload the results as an artifact.
       - name: Upload results artifact
