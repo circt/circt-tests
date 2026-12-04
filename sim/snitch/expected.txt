@@ -1,0 +1,2 @@
+hi
+Binary exited successfully

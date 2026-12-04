@@ -33,6 +33,7 @@ verilog/sv-tests/run.sh
 - **utils**: Utilities to work with the test suite.
   Contains useful scripts to update only the necessary submodules, among other things.
 - **verilog**: Tests for the Verilog frontend of CIRCT.
+- **sim**: Simulation tests for Arcilator.
 
 The following temporary directories are created while running builds and tests:
 
